@@ -133,6 +133,43 @@ class GtfsStatic:
             self.con.execute(
                 f"create view {name} as select * from read_csv('{path}', header=true, all_varchar=true)"
             )
+        self._trip_dest_ready = False
+
+    def _ensure_trip_dest(self) -> None:
+        """Build trip_dest(trip_id, dest): a headsign for trips the feed leaves blank.
+
+        TFI started publishing many Irish Rail trips with an empty trip_headsign (Dec 2026),
+        and direction matching needs one. For each blank trip, use the headsign that other
+        trips ending at the same final stop carry (so names stay e.g. "Dublin Connolly"),
+        otherwise the final stop's own name.
+        """
+        if self._trip_dest_ready:
+            return
+        t0 = time.perf_counter()
+        self.con.execute("""
+            create temp table trip_dest as
+            with last as (
+                select trip_id, arg_max(stop_id, cast(stop_sequence as integer)) as last_stop
+                from stop_times group by trip_id
+            ),
+            known as (
+                select l.last_stop, mode(t.trip_headsign) as hs
+                from last l join trips t on t.trip_id = l.trip_id
+                where coalesce(t.trip_headsign, '') <> ''
+                group by l.last_stop
+            )
+            select t.trip_id, coalesce(k.hs, s.stop_name, '') as dest
+            from trips t
+            join last l on l.trip_id = t.trip_id
+            left join known k on k.last_stop = l.last_stop
+            left join stops s on s.stop_id = l.last_stop
+            where coalesce(t.trip_headsign, '') = ''
+        """)
+        n = self.con.execute("select count(*) from trip_dest").fetchone()[0]
+        if n:
+            log.warning("feed has %d trips with a blank trip_headsign; using their final stop (%.1fs)",
+                        n, time.perf_counter() - t0)
+        self._trip_dest_ready = True
 
     # ---- lookups -------------------------------------------------------------------
 
@@ -197,14 +234,16 @@ class GtfsStatic:
         return result
 
     def stop_timetable(self, stop_id: str) -> StopTimetable | None:
+        self._ensure_trip_dest()
         info = self.stop_info(stop_id)
         if info is None:
             return None
         rows = self.con.execute("""
-            select st.trip_id, r.route_short_name, coalesce(nullif(st.stop_headsign,''), t.trip_headsign, '') as headsign,
+            select st.trip_id, r.route_short_name, coalesce(nullif(st.stop_headsign,''), nullif(t.trip_headsign,''), td.dest, '') as headsign,
                    st.departure_time, t.service_id, st.stop_sequence
             from stop_times st
             join trips t on t.trip_id = st.trip_id
+            left join trip_dest td on td.trip_id = st.trip_id
             join routes r on r.route_id = t.route_id
             where st.stop_id = ? and st.pickup_type is distinct from '1'
             order by st.departure_time, st.trip_id, st.stop_sequence
@@ -216,15 +255,17 @@ class GtfsStatic:
 
     def all_bus_stop_timetables(self):
         """Generator of StopTimetable for every stop with bus departures. One pass over stop_times."""
+        self._ensure_trip_dest()
         cur = self.con.execute(f"""
             select st.stop_id, s.stop_code, s.stop_name,
                    list(struct_pack(trip_id := st.trip_id, route := r.route_short_name,
-                                    headsign := coalesce(nullif(st.stop_headsign,''), t.trip_headsign, ''),
+                                    headsign := coalesce(nullif(st.stop_headsign,''), nullif(t.trip_headsign,''), td.dest, ''),
                                     dep := st.departure_time, service_id := t.service_id,
                                     seq := cast(st.stop_sequence as integer))
                         order by st.departure_time, st.trip_id, st.stop_sequence) as deps
             from stop_times st
             join trips t on t.trip_id = st.trip_id
+            left join trip_dest td on td.trip_id = st.trip_id
             join routes r on r.route_id = t.route_id and r.route_type = '{BUS_ROUTE_TYPE}'
             join stops s on s.stop_id = st.stop_id
             where st.pickup_type is distinct from '1'
@@ -243,15 +284,17 @@ class GtfsStatic:
                 )
 
     def _all_stop_timetables(self, route_filter_sql: str, headsign_ok=None):
+        self._ensure_trip_dest()
         cur = self.con.execute(f"""
             select st.stop_id, s.stop_code, s.stop_name,
                    list(struct_pack(trip_id := st.trip_id, route := r.route_short_name,
-                                    headsign := coalesce(nullif(st.stop_headsign,''), t.trip_headsign, ''),
+                                    headsign := coalesce(nullif(st.stop_headsign,''), nullif(t.trip_headsign,''), td.dest, ''),
                                     dep := st.departure_time, service_id := t.service_id,
                                     seq := cast(st.stop_sequence as integer))
                         order by st.departure_time, st.trip_id, st.stop_sequence) as deps
             from stop_times st
             join trips t on t.trip_id = st.trip_id
+            left join trip_dest td on td.trip_id = st.trip_id
             join routes r on r.route_id = t.route_id and {route_filter_sql}
             join stops s on s.stop_id = st.stop_id
             where st.pickup_type is distinct from '1'
