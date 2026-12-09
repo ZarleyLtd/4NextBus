@@ -123,3 +123,10 @@ def test_options_speech_lists_both():
 def test_normalize_strips_luas_words():
     assert normalize_name("Dundrum Luas") == "dundrum"
     assert normalize_name("O'Connell Upr.") == "o connell upper"
+
+
+def test_towards_the_point_matches_despite_leading_the():
+    st = belgard()
+    for said in ("towards The Point", "The Point", "the point", "point"):
+        got = match_platforms(st, parse_direction(said))
+        assert [p.stop_id for p in got] == ["E"], said

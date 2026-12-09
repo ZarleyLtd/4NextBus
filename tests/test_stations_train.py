@@ -172,3 +172,38 @@ def test_fallback_catalog_has_national_stops():
     assert "Cobh" in names
     assert "Limerick Junction" in names
     assert "Dundalk (Clarke)" in names
+
+
+def drogheda():
+    return build_station("Drogheda (MacBride)", split_raw_platforms(
+        "8240IR0045", "6", "Drogheda (MacBride)",
+        ["Dublin Connolly", "Dublin Pearse", "Grand Canal Dock", "Dundalk (Clarke)"],
+    ))
+
+
+def cobh():
+    return build_station("Cobh", split_raw_platforms("8460IR0021", "7", "Cobh", ["Cork (Kent)"]))
+
+
+def _resolve(st, said):
+    from src.modes.train.stations import canonical_direction
+    return match_platforms(st, canonical_direction(st, parse_direction(said)))
+
+
+def test_full_station_names_match_their_platform():
+    for said in ("towards Dublin Connolly", "Connolly", "Dublin Pearse"):
+        got = _resolve(drogheda(), said)
+        assert got and got[0].citybound, said
+
+
+def test_towards_dublin_means_the_city_on_dublin_corridors():
+    for st in (drogheda(), maynooth()):
+        got = _resolve(st, "towards Dublin")
+        assert got and all(p.citybound for p in got)
+
+
+def test_cork_kent_and_cork_all_match_and_speak_as_cork():
+    for said in ("Cork", "Kent", "Cork Kent"):
+        assert _resolve(cobh(), said), said
+    assert spoken_name("Cork (Kent)") == "Cork"
+    assert matching_headsigns(_resolve(cobh(), "Cork")[0], "cork") == ["Cork (Kent)"]

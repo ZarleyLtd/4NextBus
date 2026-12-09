@@ -13,7 +13,7 @@ from src.common.speech import humanise, next_trains_speech
 from src.common.store import TRAIN, Store
 from src.modes.train.stations import (
     Platform, Station, bad_direction_speech, catalog_from_dicts, collect_headsigns,
-    find_station, match_platforms, merged_platform_label, options_speech, say_headsign,
+    canonical_direction, find_station, match_platforms, merged_platform_label, options_speech, say_headsign,
     split_station_and_direction, spoken_name,
 )
 
@@ -91,6 +91,7 @@ class LocalTrainService:
                 "unknown_station",
                 prompt=f"I don't know a commuter station called {station_text}. Try the station name, for example Maynooth.",
             )
+        direction = canonical_direction(station, direction)
         matches = match_platforms(station, direction)
         usable = station.usable_platforms()
         if direction and not matches:

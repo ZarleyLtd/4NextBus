@@ -303,7 +303,8 @@ def find_station(stations: list[Station], spoken: str | None) -> Station | None:
 
 
 def _headsign_key(name: str) -> str:
-    return normalize_name(name)
+    # parse_direction drops a leading "the", so "The Point" must compare as "point".
+    return re.sub(r"^the ", "", normalize_name(name))
 
 
 def match_platforms(station: Station, direction: str | None) -> list[Platform]:

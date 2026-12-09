@@ -386,7 +386,7 @@ def spoken_name(gtfs_name: str) -> str:
         "Howth Junction and Donaghmede": "Howth Junction",
         "Drogheda (MacBride)": "Drogheda",
         "Dundalk (Clarke)": "Dundalk",
-        "Cork (Kent)": "Kent",
+        "Cork (Kent)": "Cork",
         "Hazelhatch and Celbridge": "Hazelhatch",
         "Sallins and Naas": "Sallins",
         "Park West and Cherry Orchard": "Park West",
@@ -614,6 +614,24 @@ def find_station(stations: list[Station], spoken: str | None) -> Station | None:
 
 def _headsign_key(name: str) -> str:
     return normalize_name(say_headsign(name) if name else name)
+
+
+DUBLIN_DIRECTIONS = frozenset({"dublin", "dublin city", "dublin city centre", "dublin city center"})
+
+
+def canonical_direction(station: Station, direction: str | None) -> str | None:
+    """Put a parsed direction in the form platforms are matched on.
+
+    "Dublin Connolly", "Cork" and "Kent" become the spoken key of the stop they name
+    ("connolly", "cork"), and "Dublin" means "the city" on Dublin corridors.
+    """
+    if not direction or direction in ("northbound", "southbound", "eastbound", "westbound", "city"):
+        return direction
+    if direction in DUBLIN_DIRECTIONS:
+        cities = {CORRIDORS.get(p.corridor, {}).get("city") for p in station.usable_platforms()}
+        return "city" if "dublin" in cities else direction
+    dest = dest_stop_name(direction)
+    return normalize_name(spoken_name(dest)) if dest else direction
 
 
 def headsign_matches(headsign: str, direction_key: str) -> bool:
