@@ -219,10 +219,13 @@ class Store:
             "stop_name": item["stop_name"]["S"],
             "heads": heads if isinstance(heads, list) else [],
             "label": (item.get("label") or {}).get("S") or "",
+            "via": json.loads((item.get("via") or {}).get("S") or "[]"),
+            "via_name": (item.get("via_name") or {}).get("S") or "",
         }
 
     def set_favourite(self, user_id: str, stop_id: str, stop_code: str, stop_name: str,
-                      mode: str | None = None, heads: list[str] | None = None, label: str = "") -> None:
+                      mode: str | None = None, heads: list[str] | None = None, label: str = "",
+                      via: list[str] | None = None, via_name: str = "") -> None:
         attrs = {
             "stop_id": self._s(stop_id), "stop_code": self._s(stop_code), "stop_name": self._s(stop_name),
             "updated_at": self._n(int(time.time())),
@@ -230,6 +233,9 @@ class Store:
         if mode and mode != BUS:
             attrs["heads"] = self._s(json.dumps(heads or []))
             attrs["label"] = self._s(label)
+            if via:
+                attrs["via"] = self._s(json.dumps(via))
+                attrs["via_name"] = self._s(via_name)
         self._put(f"USER#{user_id}", profile_sk(mode), attrs)
 
     def clear_favourite(self, user_id: str, mode: str | None = None) -> None:

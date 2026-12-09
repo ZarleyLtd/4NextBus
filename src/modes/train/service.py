@@ -14,8 +14,9 @@ from src.common.store import TRAIN, Store
 from src.modes.train.stations import (
     Platform, Station, bad_direction_speech, catalog_from_dicts, collect_headsigns,
     canonical_direction, find_station, match_platforms, merged_platform_label, options_speech, say_headsign,
-    split_station_and_direction, spoken_name,
+    split_station_and_direction, spoken_name, share_corridor, ends_at,
 )
+from src.modes.passthrough import trips_calling_after
 
 log = logging.getLogger(__name__)
 
@@ -29,6 +30,8 @@ class StopRef:
     stop_name: str
     label: str = ""
     heads: tuple[str, ...] = ()
+    via: tuple[str, ...] = ()     # stop_ids the train must call at after this stop
+    via_name: str = ""            # GTFS name of that station
 
     @property
     def spoken_name(self) -> str:
@@ -80,6 +83,17 @@ class LocalTrainService:
         return StopRef(platform.stop_id, platform.stop_code, platform.stop_name,
                        platform.label, use_heads)
 
+    def _via_station(self, station: Station, direction: str | None) -> Station | None:
+        """The station a named direction refers to, when trains can pass through it."""
+        if not direction or direction in ("northbound", "southbound", "eastbound", "westbound", "city"):
+            return None
+        if not station.usable_platforms():
+            return None
+        target = find_station(self._stations, direction)
+        if not target or target.name == station.name or not target.platforms:
+            return None
+        return target if share_corridor(station.name, target.name) else None
+
     def resolve(self, station_text: str | None, direction_text: str | None) -> ResolveResult:
         self._ensure_meta()
         if not station_text:
@@ -92,6 +106,13 @@ class LocalTrainService:
                 prompt=f"I don't know a commuter station called {station_text}. Try the station name, for example Maynooth.",
             )
         direction = canonical_direction(station, direction)
+        via = self._via_station(station, direction)
+        if via:
+            p = station.usable_platforms()[0]
+            return ResolveResult("ok", ref=StopRef(
+                p.stop_id, p.stop_code, p.stop_name, f"{station.spoken} towards {via.spoken}", (),
+                tuple(sorted({q.stop_id for q in via.platforms})), via.name,
+            ))
         matches = match_platforms(station, direction)
         usable = station.usable_platforms()
         if direction and not matches:
@@ -120,6 +141,10 @@ class LocalTrainService:
         self._ensure_meta()
         stop_id = fav.get("stop_id")
         heads = tuple(fav.get("heads") or [])
+        if stop_id and fav.get("via"):
+            return StopRef(stop_id, fav.get("stop_code") or "", fav.get("stop_name") or "",
+                           fav.get("label") or fav.get("stop_name") or "", (),
+                           tuple(fav["via"]), fav.get("via_name") or "")
         for st in self._stations:
             for p in st.platforms:
                 if p.stop_id != stop_id:
@@ -145,15 +170,22 @@ class LocalTrainService:
             raise TimetableNotLoaded(f"no commuter timetable item for {ref.stop_id}")
         rt = self.realtime.get(int(now.timestamp()))
         preds = predict(stop, self._calendar, rt.feed, now)
-        if ref.heads:
+        if ref.via:
+            dests = [d for d in (self.store.get_stop(sid, TRAIN) for sid in ref.via) if d]
+            keep = trips_calling_after(stop, dests)
+            preds = [p for p in preds if p.trip_id in keep or ends_at(p.headsign, ref.via_name)]
+        elif ref.heads:
             allowed = set(ref.heads)
             preds = [p for p in preds if p.headsign in allowed]
         chosen = select_for_speech(preds, now)
         log.info("train %s: %d upcoming, %d chosen, realtime=%s(age %ss), %.2fs",
                  ref.stop_id, len(preds), len(chosen), rt.status, rt.age_seconds, time.perf_counter() - t0)
         label = spoken_name(ref.stop_name)
+        empty_kind = "commuter trains"
+        if ref.via_name:
+            empty_kind += f" towards {humanise(spoken_name(ref.via_name))}"
         speech = next_trains_speech(label, chosen, now, realtime_available=rt.feed is not None,
-                                   empty_kind="commuter trains", dest_fn=say_headsign)
+                                   empty_kind=empty_kind, dest_fn=say_headsign)
         lines = []
         for p in chosen:
             mins = p.minutes_from(now)
@@ -174,7 +206,8 @@ class LocalTrainService:
 
     def set_favourite(self, user_id: str, ref: StopRef) -> None:
         self.store.set_favourite(user_id, ref.stop_id, ref.stop_code, ref.stop_name,
-                                 mode=TRAIN, heads=list(ref.heads), label=ref.spoken_name)
+                                 mode=TRAIN, heads=list(ref.heads), label=ref.spoken_name,
+                                 via=list(ref.via), via_name=ref.via_name)
 
     def clear_favourite(self, user_id: str) -> None:
         self.store.clear_favourite(user_id, TRAIN)

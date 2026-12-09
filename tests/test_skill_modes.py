@@ -158,10 +158,11 @@ class FakeStore:
     def get_favourite(self, uid, mode=None):
         return self.favourites.get((uid, mode or "bus"))
 
-    def set_favourite(self, uid, stop_id, code, name, mode=None, heads=None, label=""):
+    def set_favourite(self, uid, stop_id, code, name, mode=None, heads=None, label="",
+                      via=None, via_name=""):
         self.favourites[(uid, mode or "bus")] = {
             "stop_id": stop_id, "stop_code": code, "stop_name": name,
-            "heads": heads or [], "label": label,
+            "heads": heads or [], "label": label, "via": via or [], "via_name": via_name,
         }
 
     def clear_favourite(self, uid, mode=None):

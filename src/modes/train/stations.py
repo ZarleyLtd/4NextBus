@@ -634,6 +634,16 @@ def canonical_direction(station: Station, direction: str | None) -> str | None:
     return normalize_name(spoken_name(dest)) if dest else direction
 
 
+def share_corridor(a: str, b: str) -> bool:
+    """True if stations a and b lie on a common commuter corridor."""
+    return bool({c[0] for c in _positions(a)} & {c[0] for c in _positions(b)})
+
+
+def ends_at(headsign: str, gtfs_name: str) -> bool:
+    """True if a trip with this headsign terminates at the station gtfs_name."""
+    return bool(headsign) and _headsign_key(headsign) == normalize_name(spoken_name(gtfs_name))
+
+
 def headsign_matches(headsign: str, direction_key: str) -> bool:
     spoken = _headsign_key(headsign)
     return spoken == direction_key or spoken.startswith(direction_key) or direction_key.startswith(spoken)

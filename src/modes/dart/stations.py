@@ -392,6 +392,16 @@ def _headsign_key(name: str) -> str:
     return normalize_name(say_headsign(name) if name else name)
 
 
+def share_corridor(a: str, b: str) -> bool:
+    """True if both stations are on the DART line."""
+    return line_order(a) is not None and line_order(b) is not None
+
+
+def ends_at(headsign: str, gtfs_name: str) -> bool:
+    """True if a trip with this headsign terminates at the station gtfs_name."""
+    return bool(headsign) and _headsign_key(headsign) == normalize_name(spoken_name(gtfs_name))
+
+
 def headsign_matches(headsign: str, direction_key: str) -> bool:
     spoken = _headsign_key(headsign)
     return spoken == direction_key
